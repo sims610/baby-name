@@ -5,6 +5,7 @@ import type { BabyName } from "shared";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/auth/useAuth";
 import Notice from "@/components/common/Notice";
+import { useNameMeaning } from "@/components/favorites/useNameMeaning";
 import "./NameSwiper.css";
 
 export type Gender = "boy" | "girl" | "surprise";
@@ -118,6 +119,10 @@ export default function NameSwiper({
 
   const currentName = names[currentIndex];
   const nextName = names[currentIndex + 1];
+  // Family-tree names can arrive as "Unknown"; look up the current one, and the next
+  // one early so its meaning is ready when it slides in.
+  const currentMeaning = useNameMeaning(currentName?.name ?? "", currentName?.origin, currentName?.meaning);
+  useNameMeaning(nextName?.name ?? "", nextName?.origin, nextName?.meaning);
 
   const isFinished = !loading && !error && currentIndex >= names.length;
   // Names still to come after this round.
@@ -498,7 +503,7 @@ export default function NameSwiper({
                     ORIGIN
                   </span>
                   <span className="detail-value">
-                    {currentName.origin}
+                    {currentMeaning.origin}
                   </span>
                 </div>
 
@@ -507,7 +512,7 @@ export default function NameSwiper({
                     MEANING
                   </span>
                   <span className="detail-value">
-                    {currentName.meaning}
+                    {currentMeaning.meaning}
                   </span>
                 </div>
               </div>

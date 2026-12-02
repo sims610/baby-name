@@ -43,7 +43,8 @@ export default function NameDetailView() {
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         setInfo(null);
-        setInfoState(err instanceof ApiError && err.status === 404 ? "unknown" : "error");
+        // 400: not a name we can look up; 503: the lookup is busy. Both read as "don't know it yet".
+        setInfoState(err instanceof ApiError && [400, 404, 503].includes(err.status) ? "unknown" : "error");
       });
     return () => controller.abort();
   }, [authRequest, rawName]);

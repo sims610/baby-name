@@ -5,6 +5,11 @@ import { closeDatabase, initDatabase, resetDatabase } from '../database/db.ts';
 // Each Jest worker has its own MySQL database, emptied before each file, so files
 // can run in parallel and a file never sees another file's users.
 // Needs MySQL running: `docker compose up -d` from the repo root.
+
+// Tests never call the real Gemini API, even if a key is set in the shell;
+// tests that need lookups swap in a fake with setMeaningLookup.
+delete process.env.GEMINI_API_KEY;
+
 beforeAll(async () => {
   await initDatabase();
   await resetDatabase();

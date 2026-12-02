@@ -8,8 +8,8 @@ import {
   removeFavorite,
   getShortlist,
   setShortlist,
-  getNameInfo,
   searchNames,
+  withCachedMeanings,
   getWikiTreeSession,
   getWikiTreeNames,
   setWikiTreeNames,
@@ -26,6 +26,7 @@ import type { NameGender, NameRoot } from 'shared';
 import { fakeNameCandidates, fakePartnerNameCandidates, relationName, toNameCandidates } from '../names.ts';
 import type { NameCandidate } from '../names.ts';
 import { fetchWikiTreeAncestors, WikiTreeTreeNotReadyError } from '../wikitree.ts';
+import { getNameMeaning, MeaningUnavailableError, normalizeName } from '../nameMeaning.ts';
 import { authenticateToken } from './authRouter.ts';
 
 interface EndpointDoc {
@@ -121,7 +122,8 @@ const nameRouter = Object.assign(express.Router(), {
       method: 'GET',
       path: '/api/name/info/:name',
       requiresAuth: true,
-      description: "Get a name's origin and meaning",
+      description:
+        "Get a name's origin and meaning. Names outside the built-in list are looked up with Gemini the first time and saved, so later requests (and lists and searches) get them straight from the database. 404 if the name's story isn't known; 503 if it couldn't be looked up right now (try again later).",
       example: `curl localhost:3000/api/name/info/Hazel -H 'Authorization: Bearer abc123'`,
       response: { name: 'Hazel', origin: 'English', meaning: 'Hazel tree' },
     },
@@ -226,7 +228,8 @@ nameRouter.get('/', authenticateToken, async (req: Request, res: Response) => {
     res.status(404).json({ message: 'no names found' });
     return;
   }
-  res.json(result);
+  const [withMeaning] = await withCachedMeanings([result]);
+  res.json(withMeaning);
 });
 
 /** A whole number from the query string within [min, max], undefined if absent, or null if invalid. */
@@ -269,7 +272,7 @@ nameRouter.get('/list', authenticateToken, async (req: Request, res: Response) =
   }
   const names = listNames(candidates, gender, { seed });
   if (limit === undefined) {
-    res.json({ names });
+    res.json({ names: await withCachedMeanings(names) });
     return;
   }
   // Swipes are only remembered for the user's own tree, never the sample data.
@@ -277,7 +280,7 @@ nameRouter.get('/list', authenticateToken, async (req: Request, res: Response) =
   const unswiped = names.filter((n) => !swiped.has(n.name.toLowerCase()));
   const start = offset ?? 0;
   res.json({
-    names: unswiped.slice(start, start + limit),
+    names: await withCachedMeanings(unswiped.slice(start, start + limit)),
     remaining: Math.max(unswiped.length - start, 0),
     total: names.length,
   });
@@ -366,9 +369,23 @@ nameRouter.put('/shortlist', authenticateToken, async (req: Request, res: Respon
 });
 
 // origin and meaning of a name
-nameRouter.get('/info/:name', authenticateToken, (req: Request, res: Response) => {
-  const info = getNameInfo(String(req.params.name));
-  if (!info) {
+nameRouter.get('/info/:name', authenticateToken, async (req: Request, res: Response) => {
+  const name = String(req.params.name);
+  if (!normalizeName(name)) {
+    res.status(400).json({ message: 'That doesn\'t look like a first name' });
+    return;
+  }
+  let info;
+  try {
+    info = await getNameMeaning(name);
+  } catch (err) {
+    if (err instanceof MeaningUnavailableError) {
+      res.status(503).json({ message: "We couldn't look up this name's story right now. Please try again later." });
+      return;
+    }
+    throw err;
+  }
+  if (!info || (info.origin === 'Unknown' && info.meaning === 'Unknown')) {
     res.status(404).json({ message: "We don't know this name's story yet" });
     return;
   }
@@ -405,7 +422,7 @@ nameRouter.get('/search', authenticateToken, async (req: Request, res: Response)
   const userId = req.user!.id;
   const [yours, partner] = await Promise.all([getWikiTreeNames(userId), getPartnerWikiTreeNames(userId)]);
   const trees = [...(yours ?? []), ...partner];
-  res.json({ names: searchNames([...fakeNameCandidates(), ...trees], q, trees) });
+  res.json({ names: await withCachedMeanings(searchNames([...fakeNameCandidates(), ...trees], q, trees)) });
 });
 
 export { nameRouter };

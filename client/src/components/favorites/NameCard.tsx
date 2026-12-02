@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 import type { FavoriteName } from "shared";
 import { nameDetailPath } from "./nameDetailPath";
+import { useNameMeaning } from "./useNameMeaning";
 import "./NameCard.css";
 
 /** A saved name. Origin and meaning are filled in when we know them. */
@@ -24,6 +25,8 @@ interface NameCardProps {
 /** A saved name with its gender, origin and meaning. The name links to its detail page. */
 export default function NameCard({ name, badge, actions }: NameCardProps) {
   const details = genderDetails[name.gender ?? "any"];
+  // Saved names from a family tree often have no meaning yet; look it up when shown.
+  const { origin, meaning } = useNameMeaning(name.name, name.origin, name.meaning);
 
   return (
     <article className={`name-tile theme-${details.theme}`}>
@@ -39,18 +42,18 @@ export default function NameCard({ name, badge, actions }: NameCardProps) {
         <Link to={nameDetailPath(name.name, name.gender)}>{name.name}</Link>
       </h3>
 
-      {(name.origin || name.meaning) && (
+      {(origin || meaning) && (
         <dl className="name-tile-details">
-          {name.origin && (
+          {origin && (
             <>
               <dt>Origin</dt>
-              <dd>{name.origin}</dd>
+              <dd>{origin}</dd>
             </>
           )}
-          {name.meaning && (
+          {meaning && (
             <>
               <dt>Meaning</dt>
-              <dd>{name.meaning}</dd>
+              <dd>{meaning}</dd>
             </>
           )}
         </dl>
