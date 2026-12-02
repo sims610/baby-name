@@ -106,6 +106,7 @@ describe('GET /api/partner/matches', () => {
       matches: [{ name: 'Hazel', gender: 'girl' }],
       onlyYou: [{ name: 'Clara', gender: 'girl' }],
       onlyPartner: [{ name: 'Rose', gender: 'girl' }],
+      reactions: { yours: {}, theirs: {} },
     });
   });
 

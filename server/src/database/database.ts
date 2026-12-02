@@ -8,6 +8,8 @@ import type {
   GedcomImport,
   NameGender,
   NameInfo,
+  NameReaction,
+  NotificationPreferences,
   Partner,
   PartnerMatches,
   User,
@@ -515,6 +517,8 @@ export async function unlinkPartner(userId: string): Promise<boolean> {
       return false;
     }
     await connection.execute('DELETE FROM partners WHERE user_id IN (?, ?)', [userId, partnerId]);
+    // Reactions were meant for this partner; a future partner starts fresh.
+    await connection.execute('DELETE FROM name_reactions WHERE user_id IN (?, ?)', [userId, partnerId]);
     return true;
   });
 }
@@ -543,36 +547,34 @@ export async function comparePartnerFavorites(userId: string): Promise<PartnerMa
     return null;
   }
   if ((await getVisibility(partnerId)) === 'private') {
-    return { partner: toPartner(partner), shared: false, matches: [], onlyYou: [], onlyPartner: [] };
+    return {
+      partner: toPartner(partner),
+      shared: false,
+      matches: [],
+      onlyYou: [],
+      onlyPartner: [],
+      reactions: { yours: {}, theirs: {} },
+    };
   }
-  const [yours, theirs] = await Promise.all([listFavorites(userId), listFavorites(partnerId)]);
+  const [yours, theirs, yourReactions, theirReactions] = await Promise.all([
+    listFavorites(userId),
+    listFavorites(partnerId),
+    listReactions(userId),
+    listReactions(partnerId),
+  ]);
   const inTheirs = (f: FavoriteName) => theirs.some((t) => sameName(t.name, f.name));
   const inYours = (f: FavoriteName) => yours.some((y) => sameName(y.name, f.name));
+  const onlyYou = yours.filter((f) => !inTheirs(f));
+  const onlyPartner = theirs.filter((f) => !inYours(f));
   return {
     partner: toPartner(partner),
     shared: true,
     matches: yours.filter(inTheirs),
-    onlyYou: yours.filter((f) => !inTheirs(f)),
-    onlyPartner: theirs.filter((f) => !inYours(f)),
+    onlyYou,
+    onlyPartner,
+    // Only reactions to names still waiting on the other person (a match needs none).
+    reactions: { yours: reactionsFor(onlyPartner, yourReactions), theirs: reactionsFor(onlyYou, theirReactions) },
   };
-}
-
-/**
- * The partner to tell when the user just liked `name`: their partner, if the partner
- * already liked it too. Null when there's no partner, no match, or the user keeps
- * their favorites private (then the partner can't see their matches either).
- */
-export async function findPartnerToNotify(userId: string, name: string): Promise<string | null> {
-  const partnerId = await findPartnerId(userId);
-  if (!partnerId || (await getVisibility(userId)) === 'private') {
-    return null;
-  }
-  // The name column ignores case, so "olivia" matches "Olivia".
-  const [rows] = await db.execute<RowDataPacket[]>('SELECT 1 FROM favorites WHERE user_id = ? AND name = ? LIMIT 1', [
-    partnerId,
-    name,
-  ]);
-  return rows.length > 0 ? partnerId : null;
 }
 
 // ---- Push notifications (Web Push subscriptions) ----
@@ -606,6 +608,183 @@ export async function listPushSubscriptions(userId: string): Promise<StoredPushS
     [userId],
   );
   return rows.map((row) => ({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }));
+}
+
+// ---- Reactions to a partner's favorites ----
+
+interface ReactionRow extends RowDataPacket {
+  name: string;
+  reaction: NameReaction | null;
+  notified_reaction: NameReaction | null;
+}
+
+// How strong each reaction is. Only cute and love are worth a notification.
+const REACTION_STRENGTH: Record<NameReaction, number> = { maybe: 0, cute: 1, love: 2 };
+const NOTIFY_STRENGTH = REACTION_STRENGTH.cute;
+
+/** The user's current reactions, by name as saved. */
+async function listReactions(userId: string): Promise<Map<string, NameReaction>> {
+  const [rows] = await db.execute<ReactionRow[]>(
+    'SELECT name, reaction FROM name_reactions WHERE user_id = ? AND reaction IS NOT NULL',
+    [userId],
+  );
+  return new Map(rows.map((row) => [row.name.toLowerCase(), row.reaction!]));
+}
+
+function reactionsFor(names: FavoriteName[], reactions: Map<string, NameReaction>): Record<string, NameReaction> {
+  return Object.fromEntries(
+    names.flatMap((f) => {
+      const reaction = reactions.get(f.name.toLowerCase());
+      return reaction ? [[f.name, reaction]] : [];
+    }),
+  );
+}
+
+type ReactionResult =
+  | { name: string; reaction: NameReaction | null; partnerId: string; notify: boolean }
+  | { error: string; status: 403 | 404 | 409 };
+
+/**
+ * Sets (or with null, takes back) the user's reaction to a name in their partner's
+ * favorites. `notify` says whether the partner should hear about it: only for cute
+ * or love, and only when it's stronger than anything they were already told.
+ */
+export async function setReaction(userId: string, name: string, reaction: NameReaction | null): Promise<ReactionResult> {
+  const partnerId = await findPartnerId(userId);
+  if (!partnerId) {
+    return { error: 'Link with your partner first', status: 409 };
+  }
+  if ((await getVisibility(partnerId)) === 'private') {
+    return { error: 'Your partner keeps their favorites private', status: 403 };
+  }
+  // The name column ignores case; use the partner's spelling from here on.
+  const [favorites] = await db.execute<({ name: string } & RowDataPacket)[]>(
+    'SELECT name FROM favorites WHERE user_id = ? AND name = ?',
+    [partnerId, name],
+  );
+  const saved = favorites[0]?.name;
+  if (!saved) {
+    return { error: "That name isn't in your partner's favorites", status: 404 };
+  }
+  return inTransaction(async (connection) => {
+    const [rows] = await connection.execute<ReactionRow[]>(
+      'SELECT notified_reaction FROM name_reactions WHERE user_id = ? AND name = ? FOR UPDATE',
+      [userId, saved],
+    );
+    const notified = rows[0]?.notified_reaction ?? null;
+    const notify =
+      reaction !== null &&
+      REACTION_STRENGTH[reaction] >= NOTIFY_STRENGTH &&
+      (notified === null || REACTION_STRENGTH[reaction] > REACTION_STRENGTH[notified]);
+    await connection.execute(
+      `INSERT INTO name_reactions (user_id, name, reaction, notified_reaction, reacted_at) VALUES (?, ?, ?, ?, ?) AS new
+       ON DUPLICATE KEY UPDATE reaction = new.reaction, notified_reaction = new.notified_reaction, reacted_at = new.reacted_at`,
+      [userId, saved, reaction, notify ? reaction : notified, Date.now()],
+    );
+    return { name: saved, reaction, partnerId, notify };
+  });
+}
+
+// ---- Notification preferences ----
+
+const DEFAULT_NOTIFICATIONS: NotificationPreferences = { reactions: true, partnerLikes: true };
+
+export async function getNotificationPreferences(userId: string): Promise<NotificationPreferences> {
+  const [rows] = await db.execute<({ reactions: number; partner_likes: number } & RowDataPacket)[]>(
+    'SELECT reactions, partner_likes FROM notification_settings WHERE user_id = ?',
+    [userId],
+  );
+  const row = rows[0];
+  return row ? { reactions: Boolean(row.reactions), partnerLikes: Boolean(row.partner_likes) } : DEFAULT_NOTIFICATIONS;
+}
+
+export async function setNotificationPreferences(userId: string, prefs: NotificationPreferences): Promise<void> {
+  await db.execute(
+    `INSERT INTO notification_settings (user_id, reactions, partner_likes) VALUES (?, ?, ?) AS new
+     ON DUPLICATE KEY UPDATE reactions = new.reactions, partner_likes = new.partner_likes`,
+    [userId, prefs.reactions, prefs.partnerLikes],
+  );
+}
+
+// ---- Like summaries for the partner ----
+
+/** Notes that the user just liked `name`, so their partner gets a summary later. */
+export async function recordLike(userId: string, name: string): Promise<void> {
+  const [rows] = await db.execute<({ id: number } & RowDataPacket)[]>(
+    'SELECT id FROM favorites WHERE user_id = ? AND name = ?',
+    [userId, name],
+  );
+  const id = rows[0]?.id;
+  if (id === undefined) {
+    return;
+  }
+  const now = Date.now();
+  // A new row starts just before this like, so likes from before summaries existed aren't counted.
+  await db.execute(
+    `INSERT INTO like_digests (user_id, first_like_at, last_like_at, notified_through) VALUES (?, ?, ?, ?) AS new
+     ON DUPLICATE KEY UPDATE
+       first_like_at = COALESCE(like_digests.first_like_at, new.first_like_at),
+       last_like_at = new.last_like_at`,
+    [userId, now, now, Number(id) - 1],
+  );
+}
+
+/** A summary ready to go out: what the liker liked since the last one. */
+export interface DueDigest {
+  liker: User;
+  partnerId: string;
+  /** New likes, oldest first. */
+  liked: string[];
+  /** The new likes the partner already liked too. */
+  matches: string[];
+}
+
+/**
+ * Claims the summaries that are due: the liker has been quiet for `quietMs`, or has
+ * kept liking for `maxWaitMs`. Each is claimed once (safe with several servers).
+ * Summaries nobody should get (no partner, private favorites, turned off) are
+ * claimed and dropped.
+ */
+export async function claimDueDigests(now: number, quietMs: number, maxWaitMs: number): Promise<DueDigest[]> {
+  const [due] = await db.execute<({ user_id: string; last_like_at: number; notified_through: number } & RowDataPacket)[]>(
+    `SELECT user_id, last_like_at, notified_through FROM like_digests
+     WHERE last_like_at IS NOT NULL AND (last_like_at <= ? OR first_like_at <= ?)`,
+    [now - quietMs, now - maxWaitMs],
+  );
+  const digests: DueDigest[] = [];
+  for (const row of due) {
+    const [likes] = await db.execute<({ id: number; name: string } & RowDataPacket)[]>(
+      'SELECT id, name FROM favorites WHERE user_id = ? AND id > ? ORDER BY id',
+      [row.user_id, row.notified_through],
+    );
+    const through = likes.reduce((max, like) => Math.max(max, Number(like.id)), Number(row.notified_through));
+    // Only if no new like came in since we looked; otherwise the next round picks it up.
+    const [claimed] = await db.execute<ResultSetHeader>(
+      `UPDATE like_digests SET first_like_at = NULL, last_like_at = NULL, notified_through = ?
+       WHERE user_id = ? AND last_like_at = ?`,
+      [through, row.user_id, row.last_like_at],
+    );
+    if (claimed.affectedRows === 0 || likes.length === 0) {
+      continue;
+    }
+    const partnerId = await findPartnerId(row.user_id);
+    const liker = await findUserById(row.user_id);
+    if (!partnerId || !liker || (await getVisibility(row.user_id)) === 'private') {
+      continue;
+    }
+    if (!(await getNotificationPreferences(partnerId)).partnerLikes) {
+      continue;
+    }
+    const partnerFavorites = await listFavorites(partnerId);
+    const liked = likes.map((like) => like.name);
+    digests.push({
+      liker,
+      partnerId,
+      liked,
+      matches: liked.filter((name) => partnerFavorites.some((f) => sameName(f.name, name))),
+    });
+  }
+  return digests;
 }
 
 // ---- Names swiped in Discover ----

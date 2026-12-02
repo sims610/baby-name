@@ -69,7 +69,7 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// ---- Push notifications (sent by the API's push.ts, e.g. "It's a match!") ----
+// ---- Push notifications (sent by the API's push.ts: partner reactions and like summaries) ----
 
 self.addEventListener("push", (event) => {
   let message = {};

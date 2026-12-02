@@ -50,6 +50,24 @@ export interface PartnerMatches {
   matches: FavoriteName[];
   onlyYou: FavoriteName[];
   onlyPartner: FavoriteName[];
+  /** Reactions to each other's favorites, keyed by name. Empty when not shared. */
+  reactions: {
+    /** Yours, on names only your partner liked. */
+    yours: Record<string, NameReaction>;
+    /** Your partner's, on names only you liked. */
+    theirs: Record<string, NameReaction>;
+  };
+}
+
+/** How someone feels about a name in their partner's favorites. */
+export type NameReaction = 'love' | 'cute' | 'maybe';
+
+/** Which partner notifications a user wants. Both on unless turned off. */
+export interface NotificationPreferences {
+  /** When the partner reacts to one of your names. */
+  reactions: boolean;
+  /** A summary after the partner likes new names (including new matches). */
+  partnerLikes: boolean;
 }
 
 /** An ancestor who carried a first name. */

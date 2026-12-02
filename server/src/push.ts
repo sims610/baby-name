@@ -6,8 +6,14 @@
 //   VAPID_SUBJECT      how a push service can reach us, e.g. "mailto:hello@little-roots.app"
 // Without the keys, notifications are printed to the console instead.
 
-import { deletePushSubscription, findPartnerToNotify, listPushSubscriptions } from './database/database.ts';
-import type { StoredPushSubscription } from './database/database.ts';
+import type { NameReaction } from 'shared';
+import {
+  claimDueDigests,
+  deletePushSubscription,
+  getNotificationPreferences,
+  listPushSubscriptions,
+} from './database/database.ts';
+import type { DueDigest, StoredPushSubscription } from './database/database.ts';
 
 /** What the service worker shows (see client/public/sw.js). */
 export interface PushPayload {
@@ -86,32 +92,84 @@ export async function notifyUser(userId: string, payload: PushPayload): Promise<
   );
 }
 
-export function matchPayload(partnerName: string, name: string): PushPayload {
+const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
+
+/** "Olivia", "Olivia and Ava", "Olivia, Ava and Mia", "Olivia, Ava, Mia and 2 more" */
+function nameList(names: string[]): string {
+  const shown = names.slice(0, 3);
+  const more = names.length - shown.length;
+  if (more > 0) return `${shown.join(', ')} and ${more} more`;
+  return shown.length <= 1 ? shown.join('') : `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}`;
+}
+
+/** The partner liked new names: new matches first, otherwise a nudge to go look. */
+export function digestPayload({ liker, liked, matches }: DueDigest): PushPayload {
+  const who = firstName(liker.name);
+  if (matches.length > 0) {
+    return {
+      title: matches.length === 1 ? `💚 You and ${who} have a new match!` : `💚 You and ${who} have ${matches.length} new matches!`,
+      body: `You both love ${nameList(matches)}.`,
+      url: '/matches',
+      tag: 'partner-likes',
+    };
+  }
   return {
-    title: "It's a match! 💚",
-    body: `${partnerName} also loves ${name}.`,
+    title: `👀 Curious which names ${who} liked?`,
+    body: `${who} just liked ${liked.length === 1 ? 'a new name' : `${liked.length} new names`}. Take a look and tell them what you think!`,
     url: '/matches',
-    tag: `match-${name.toLowerCase()}`,
+    tag: 'partner-likes',
   };
+}
+
+const REACTION_TITLES: Partial<Record<NameReaction, (who: string, name: string) => string>> = {
+  love: (who, name) => `😍 ${who} loves the name ${name}!`,
+  cute: (who, name) => `🥰 ${who} thinks ${name} is cute!`,
+};
+
+export function reactionPayload(reactorName: string, name: string, reaction: NameReaction): PushPayload | null {
+  const who = firstName(reactorName);
+  const title = REACTION_TITLES[reaction];
+  return title
+    ? { title: title(who, name), body: `See what ${who} thinks of your other names.`, url: '/matches', tag: `reaction-${name.toLowerCase()}` }
+    : null;
 }
 
 // Pushes still being sent, so tests can wait for them (see flushPushes).
 const pending = new Set<Promise<void>>();
 
-/**
- * The user just liked `name`. If their partner had already liked it, tell the partner.
- * Runs in the background, so saving the favorite doesn't wait on push services.
- */
-export function notifyPartnerOfMatch(user: { id: string; name: string }, name: string): void {
-  const work = (async () => {
-    const partnerId = await findPartnerToNotify(user.id, name);
-    if (partnerId) {
-      await notifyUser(partnerId, matchPayload(user.name, name));
+/** Runs `work` without making the request wait on push services. */
+function inBackground(label: string, work: () => Promise<void>): void {
+  const run = work()
+    .catch((error: unknown) => console.error(`[push] ${label} failed`, error))
+    .finally(() => pending.delete(run));
+  pending.add(run);
+}
+
+/** The user reacted to a name in their partner's favorites: tell the partner, if they want that. */
+export function notifyPartnerOfReaction(
+  reactor: { name: string },
+  partnerId: string,
+  name: string,
+  reaction: NameReaction,
+): void {
+  const payload = reactionPayload(reactor.name, name, reaction);
+  if (!payload) return;
+  inBackground('reaction notification', async () => {
+    if ((await getNotificationPreferences(partnerId)).reactions) {
+      await notifyUser(partnerId, payload);
     }
-  })()
-    .catch((error: unknown) => console.error('[push] match notification failed', error))
-    .finally(() => pending.delete(work));
-  pending.add(work);
+  });
+}
+
+/** How long someone has to stop liking before their partner gets the summary. */
+export const DIGEST_QUIET_MS = 10 * 60 * 1000;
+/** Someone who keeps liking still gets summarized this often. */
+export const DIGEST_MAX_WAIT_MS = 30 * 60 * 1000;
+
+/** Sends every like summary that's due. Called every minute by the server (see index.ts). */
+export async function sendDueDigests(now = Date.now()): Promise<void> {
+  const digests = await claimDueDigests(now, DIGEST_QUIET_MS, DIGEST_MAX_WAIT_MS);
+  await Promise.all(digests.map((digest) => notifyUser(digest.partnerId, digestPayload(digest))));
 }
 
 /** For tests: waits until every background push has been handled. */

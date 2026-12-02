@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SubmitEvent } from "react";
 import { Link } from "react-router";
-import type { FavoriteName, Partner, PartnerMatches } from "shared";
+import type { FavoriteName, NameReaction, Partner, PartnerMatches } from "shared";
 import { useAuth } from "@/auth/useAuth";
 import { useDemoMode } from "@/auth/useDemoMode";
 import DemoModeToggle from "@/components/common/DemoModeToggle";
@@ -15,6 +15,16 @@ import { useNameDictionary, withDetails } from "@/components/favorites/useNameDi
 import { dismissNudge, isNudgeDismissed, offerPush } from "@/notifications/push";
 import { usePushNotifications } from "@/notifications/usePushNotifications";
 import "./matches.css";
+
+type Reactions = PartnerMatches["reactions"];
+
+/** The reactions you can give a name your partner liked, strongest first. */
+const REACTIONS: { value: NameReaction; emoji: string; label: string; said: (who: string) => string }[] = [
+  { value: "love", emoji: "😍", label: "Love it", said: (who) => `${who} loves it` },
+  { value: "cute", emoji: "🥰", label: "Cute", said: (who) => `${who} thinks it's cute` },
+  { value: "maybe", emoji: "🤔", label: "Maybe", said: (who) => `${who} isn't sure yet` },
+];
+const reactionInfo = (value: NameReaction) => REACTIONS.find((r) => r.value === value)!;
 
 const initial = (name: string) => name.trim()[0]?.toUpperCase() ?? "?";
 const firstName = (name: string | undefined) => name?.trim().split(/\s+/)[0] ?? "You";
@@ -48,6 +58,15 @@ export default function MatchesView() {
 function DemoMatches({ you }: { you: string }) {
   const partnerNames = new Set(DEMO_PARTNER.favorites.map((f) => f.name));
   const yourNames = new Set(DEMO_FAVORITES.map((f) => f.name));
+  const onlyYou = DEMO_FAVORITES.filter((f) => !partnerNames.has(f.name));
+  // The demo partner already reacted to a couple of your names; yours stay on this page only.
+  const [reactions, setReactions] = useState<Reactions>(() => ({
+    yours: {},
+    theirs: Object.fromEntries(onlyYou.slice(0, 2).map((f, i) => [f.name, i === 0 ? "love" : "cute"])),
+  }));
+  const react = async (name: string, reaction: NameReaction | null) => {
+    setReactions((current) => ({ ...current, yours: withReaction(current.yours, name, reaction) }));
+  };
 
   return (
     <MatchesBoard
@@ -56,8 +75,10 @@ function DemoMatches({ you }: { you: string }) {
       status="Linked · demo"
       shared
       matches={DEMO_FAVORITES.filter((f) => partnerNames.has(f.name))}
-      onlyYou={DEMO_FAVORITES.filter((f) => !partnerNames.has(f.name))}
+      onlyYou={onlyYou}
       onlyPartner={DEMO_PARTNER.favorites.filter((f) => !yourNames.has(f.name))}
+      reactions={reactions}
+      onReact={react}
     />
   );
 }
@@ -100,6 +121,27 @@ function LiveMatches({ you }: { you: string }) {
     return () => controller.abort();
   }, [load]);
 
+  const [reactError, setReactError] = useState<string | null>(null);
+
+  // Shows the reaction right away, and puts it back if the server says no.
+  const react = async (name: string, reaction: NameReaction | null) => {
+    if (state.kind !== "linked") return;
+    const before = state.result.reactions;
+    const show = (reactions: Reactions) =>
+      setState((current) => (current.kind === "linked" ? { kind: "linked", result: { ...current.result, reactions } } : current));
+    show({ ...before, yours: withReaction(before.yours, name, reaction) });
+    setReactError(null);
+    try {
+      const path = `/partner/reactions/${encodeURIComponent(name)}`;
+      await (reaction
+        ? authRequest(path, { method: "PUT", body: { reaction } })
+        : authRequest(path, { method: "DELETE" }));
+    } catch (err) {
+      show(before);
+      setReactError(err instanceof Error ? err.message : "That reaction didn't save. Please try again.");
+    }
+  };
+
   const unlink = async (partnerName: string) => {
     if (!window.confirm(`Unlink from ${partnerName}? You can link again any time with an invite code.`)) return;
     await authRequest("/partner", { method: "DELETE" }).catch(() => undefined);
@@ -132,6 +174,11 @@ function LiveMatches({ you }: { you: string }) {
   return (
     <>
       <NotificationNudge partnerName={firstName(result.partner.name)} />
+      {reactError && (
+        <div className="matches-notice">
+          <Notice variant="error">{reactError}</Notice>
+        </div>
+      )}
       <MatchesBoard
         you={you}
         partnerName={result.partner.name}
@@ -140,6 +187,8 @@ function LiveMatches({ you }: { you: string }) {
         matches={newest(result.matches)}
         onlyYou={newest(result.onlyYou)}
         onlyPartner={newest(result.onlyPartner)}
+        reactions={result.reactions}
+        onReact={react}
         onUnlink={() => unlink(result.partner.name)}
       />
     </>
@@ -167,8 +216,8 @@ function NotificationNudge({ partnerName }: { partnerName: string }) {
         🔔
       </span>
       <div className="matches-nudge-text">
-        <h2 id="matches-nudge-title">Never miss a match</h2>
-        <p>Get a notification the moment {partnerName} likes a name you love.</p>
+        <h2 id="matches-nudge-title">Know what {partnerName} thinks</h2>
+        <p>Get a notification when {partnerName} reacts to your names, or finds new ones to love.</p>
         {error && <Notice variant="error">{error}</Notice>}
       </div>
       <div className="matches-nudge-actions">
@@ -194,7 +243,7 @@ function LinkPartner({ you, inviteCode, onLinked }: { you: string; inviteCode: s
   async function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!code.trim()) return;
-    // Linking is when match alerts start to matter. Asked first, while still inside the click.
+    // Linking is when partner alerts start to matter. Asked first, while still inside the click.
     offerPush(token);
     setLinking(true);
     setError(null);
@@ -213,7 +262,7 @@ function LinkPartner({ you, inviteCode, onLinked }: { you: string; inviteCode: s
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     });
-    // Sharing the code is this partner's only click before linking: ask for match alerts now.
+    // Sharing the code is this partner's only click before linking: ask for partner alerts now.
     offerPush(token);
   };
 
@@ -280,11 +329,24 @@ interface MatchesBoardProps {
   matches: FavoriteName[];
   onlyYou: FavoriteName[];
   onlyPartner: FavoriteName[];
+  reactions: Reactions;
+  onReact: (name: string, reaction: NameReaction | null) => Promise<void>;
   onUnlink?: () => void;
 }
 
 /** The couple, the names you both like, and the ones only one of you likes. */
-function MatchesBoard({ you, partnerName, status, shared, matches, onlyYou, onlyPartner, onUnlink }: MatchesBoardProps) {
+function MatchesBoard({
+  you,
+  partnerName,
+  status,
+  shared,
+  matches,
+  onlyYou,
+  onlyPartner,
+  reactions,
+  onReact,
+  onUnlink,
+}: MatchesBoardProps) {
   const dictionary = useNameDictionary();
   const details = (names: FavoriteName[]) => names.map((n) => withDetails(n, dictionary));
 
@@ -353,8 +415,19 @@ function MatchesBoard({ you, partnerName, status, shared, matches, onlyYou, only
               Still deciding
             </h2>
             <div className="matches-columns">
-              <NameList title="Only you liked" names={details(onlyYou)} />
-              <NameList title={`Only ${partnerName} liked`} names={details(onlyPartner)} />
+              <NameList
+                title="Only you liked"
+                names={details(onlyYou)}
+                reactions={reactions.theirs}
+                partnerName={firstName(partnerName)}
+              />
+              <ReactList
+                title={`Only ${partnerName} liked`}
+                names={details(onlyPartner)}
+                reactions={reactions.yours}
+                partnerName={firstName(partnerName)}
+                onReact={onReact}
+              />
             </div>
           </section>
         </>
@@ -369,8 +442,25 @@ function MatchesBoard({ you, partnerName, status, shared, matches, onlyYou, only
   );
 }
 
-/** Names only one of you liked, as gender-colored chips linking to each name. */
-function NameList({ title, names }: { title: string; names: SavedName[] }) {
+function withReaction(reactions: Record<string, NameReaction>, name: string, reaction: NameReaction | null) {
+  const next = { ...reactions };
+  if (reaction) next[name] = reaction;
+  else delete next[name];
+  return next;
+}
+
+/** Names only you liked, as gender-colored chips, with your partner's reaction if they gave one. */
+function NameList({
+  title,
+  names,
+  reactions,
+  partnerName,
+}: {
+  title: string;
+  names: SavedName[];
+  reactions: Record<string, NameReaction>;
+  partnerName: string;
+}) {
   return (
     <div className="matches-list">
       <h3>
@@ -380,14 +470,79 @@ function NameList({ title, names }: { title: string; names: SavedName[] }) {
         <p className="matches-status">None right now.</p>
       ) : (
         <ul className="matches-chips">
-          {names.map((name) => (
-            <li key={name.name} className={`theme-${name.gender ?? "surprise"}`}>
-              <Link to={nameDetailPath(name.name, name.gender)} title={name.meaning}>
-                {name.name}
-              </Link>
-            </li>
-          ))}
+          {names.map((name) => {
+            const reaction = reactions[name.name] ? reactionInfo(reactions[name.name]) : null;
+            return (
+              <li key={name.name} className={`theme-${name.gender ?? "surprise"}`}>
+                <Link to={nameDetailPath(name.name, name.gender)} title={name.meaning}>
+                  {name.name}
+                </Link>
+                {reaction && (
+                  <span className="matches-chip-reaction" role="img" aria-label={reaction.said(partnerName)} title={reaction.said(partnerName)}>
+                    {reaction.emoji}
+                  </span>
+                )}
+              </li>
+            );
+          })}
         </ul>
+      )}
+    </div>
+  );
+}
+
+/** Names only your partner liked, each with buttons to tell them what you think. */
+function ReactList({
+  title,
+  names,
+  reactions,
+  partnerName,
+  onReact,
+}: {
+  title: string;
+  names: SavedName[];
+  reactions: Record<string, NameReaction>;
+  partnerName: string;
+  onReact: (name: string, reaction: NameReaction | null) => Promise<void>;
+}) {
+  return (
+    <div className="matches-list">
+      <h3>
+        {title} <span className="matches-count">{names.length}</span>
+      </h3>
+      {names.length === 0 ? (
+        <p className="matches-status">None right now.</p>
+      ) : (
+        <>
+          <p className="matches-react-hint">Tell {partnerName} what you think. 😍 and 🥰 send them a notification.</p>
+          <ul className="matches-react-list">
+            {names.map((name) => {
+              const current = reactions[name.name];
+              return (
+                <li key={name.name} className={`theme-${name.gender ?? "surprise"}`}>
+                  <Link to={nameDetailPath(name.name, name.gender)} title={name.meaning} className="matches-react-name">
+                    {name.name}
+                  </Link>
+                  <div className="matches-react-buttons" role="group" aria-label={`Your reaction to ${name.name}`}>
+                    {REACTIONS.map((r) => (
+                      <button
+                        key={r.value}
+                        type="button"
+                        className="matches-react-button"
+                        aria-pressed={current === r.value}
+                        aria-label={r.label}
+                        title={current === r.value ? `${r.label} (tap again to take it back)` : r.label}
+                        onClick={() => void onReact(name.name, current === r.value ? null : r.value)}
+                      >
+                        {r.emoji}
+                      </button>
+                    ))}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
     </div>
   );

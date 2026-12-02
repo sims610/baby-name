@@ -152,6 +152,40 @@ const SCHEMA = [
     CONSTRAINT push_subscriptions_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 
+  // How a user reacted to a name in their partner's favorites. One reaction per name;
+  // cleared when the couple unlinks. notified_reaction (the strongest one the partner
+  // was told about) stays when a reaction is taken back, so flipping back and forth
+  // doesn't send the same notification again.
+  `CREATE TABLE IF NOT EXISTS name_reactions (
+    user_id           CHAR(36)    NOT NULL,
+    name              VARCHAR(50) COLLATE utf8mb4_0900_as_ci NOT NULL,
+    reaction          ENUM('love', 'cute', 'maybe') NULL, -- NULL once taken back
+    notified_reaction ENUM('love', 'cute', 'maybe') NULL,
+    reacted_at        BIGINT      NOT NULL,
+    PRIMARY KEY (user_id, name),
+    CONSTRAINT name_reactions_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+
+  // Which partner notifications the user wants. No row means all on.
+  `CREATE TABLE IF NOT EXISTS notification_settings (
+    user_id       CHAR(36)   NOT NULL PRIMARY KEY,
+    reactions     TINYINT(1) NOT NULL DEFAULT 1,
+    partner_likes TINYINT(1) NOT NULL DEFAULT 1,
+    CONSTRAINT notification_settings_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+
+  // Likes not yet summarized for the liker's partner. A row appears with the first
+  // new like; the summary goes out once the liker has been quiet for a while, and
+  // notified_through (a favorites.id) marks where the next summary starts.
+  `CREATE TABLE IF NOT EXISTS like_digests (
+    user_id          CHAR(36) NOT NULL PRIMARY KEY,
+    first_like_at    BIGINT   NULL,
+    last_like_at     BIGINT   NULL,
+    notified_through BIGINT   NOT NULL DEFAULT 0,
+    INDEX like_digests_last_like_at (last_like_at),
+    CONSTRAINT like_digests_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+
   // Messages from the Contact form. Kept if the sender's account is deleted.
   `CREATE TABLE IF NOT EXISTS contact_messages (
     id          CHAR(36)      NOT NULL PRIMARY KEY,

@@ -1,6 +1,15 @@
 import express from 'express';
 import type { Request, Response } from 'express';
-import { comparePartnerFavorites, getInviteCode, getPartner, linkPartner, unlinkPartner } from '../database/database.ts';
+import type { NameReaction } from 'shared';
+import {
+  comparePartnerFavorites,
+  getInviteCode,
+  getPartner,
+  linkPartner,
+  setReaction,
+  unlinkPartner,
+} from '../database/database.ts';
+import { notifyPartnerOfReaction } from '../push.ts';
 import { authenticateToken } from './authRouter.ts';
 
 interface EndpointDoc {
@@ -50,7 +59,25 @@ const partnerRouter = Object.assign(express.Router(), {
         matches: [{ name: 'Hazel', gender: 'girl' }],
         onlyYou: [{ name: 'Oliver', gender: 'boy' }],
         onlyPartner: [{ name: 'Rose', gender: 'girl' }],
+        reactions: { yours: { Rose: 'cute' }, theirs: { Oliver: 'love' } },
       },
+    },
+    {
+      method: 'PUT',
+      path: '/api/partner/reactions/:name',
+      requiresAuth: true,
+      description:
+        "React to a name only your partner liked: love, cute or maybe. Love and cute send your partner a notification (once per name).",
+      example: `curl -X PUT localhost:3000/api/partner/reactions/Rose -H 'Content-Type: application/json' -H 'Authorization: Bearer abc123' -d '{"reaction":"cute"}'`,
+      response: { name: 'Rose', reaction: 'cute' },
+    },
+    {
+      method: 'DELETE',
+      path: '/api/partner/reactions/:name',
+      requiresAuth: true,
+      description: 'Take back your reaction to a name',
+      example: `curl -X DELETE localhost:3000/api/partner/reactions/Rose -H 'Authorization: Bearer abc123'`,
+      response: { name: 'Rose', reaction: null },
     },
   ] as EndpointDoc[],
 });
@@ -90,6 +117,35 @@ partnerRouter.get('/matches', authenticateToken, async (req: Request, res: Respo
     return;
   }
   res.json(result);
+});
+
+const REACTIONS: NameReaction[] = ['love', 'cute', 'maybe'];
+
+async function react(req: Request, res: Response, reaction: NameReaction | null) {
+  const result = await setReaction(req.user!.id, String(req.params.name), reaction);
+  if ('error' in result) {
+    res.status(result.status).json({ message: result.error });
+    return;
+  }
+  if (result.notify && result.reaction) {
+    notifyPartnerOfReaction(req.user!, result.partnerId, result.name, result.reaction);
+  }
+  res.json({ name: result.name, reaction: result.reaction });
+}
+
+// react to a name in the partner's favorites
+partnerRouter.put('/reactions/:name', authenticateToken, async (req: Request, res: Response) => {
+  const { reaction } = req.body ?? {};
+  if (!REACTIONS.includes(reaction)) {
+    res.status(400).json({ message: `reaction must be one of ${REACTIONS.join(', ')}` });
+    return;
+  }
+  await react(req, res, reaction);
+});
+
+// take a reaction back
+partnerRouter.delete('/reactions/:name', authenticateToken, async (req: Request, res: Response) => {
+  await react(req, res, null);
 });
 
 export { partnerRouter };

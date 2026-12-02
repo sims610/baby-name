@@ -20,13 +20,13 @@ import {
   addPassedName,
   clearPassedNames,
   swipedNames,
+  recordLike,
 } from '../database/database.ts';
 import type { NameGender, NameRoot } from 'shared';
 import { fakeNameCandidates, fakePartnerNameCandidates, relationName, toNameCandidates } from '../names.ts';
 import type { NameCandidate } from '../names.ts';
 import { fetchWikiTreeAncestors, WikiTreeTreeNotReadyError } from '../wikitree.ts';
 import { authenticateToken } from './authRouter.ts';
-import { notifyPartnerOfMatch } from '../push.ts';
 
 interface EndpointDoc {
   method: string;
@@ -324,8 +324,8 @@ nameRouter.post('/', authenticateToken, async (req: Request, res: Response) => {
     res.status(409).json({ message: 'name already in favorites' });
     return;
   }
-  // If the partner liked this name too, it's a new match: let them know.
-  notifyPartnerOfMatch(req.user!, name.trim());
+  // The partner hears about new likes (and matches) in one summary, once the liking stops.
+  await recordLike(req.user!.id, name.trim()).catch((error: unknown) => console.error('Could not record a like', error));
   res.status(201).json({ favorites });
 });
 

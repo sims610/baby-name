@@ -211,12 +211,95 @@
 }
 
 .matches-chips li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 7px 14px;
   border-radius: 30px;
   background: var(--theme-tint);
   color: var(--theme-ink);
   font-size: 13px;
   font-weight: 600;
+}
+
+.matches-chip-reaction {
+  font-size: 14px;
+  line-height: 1;
+}
+
+/* Reacting to names only your partner liked */
+
+.matches-react-hint {
+  margin: -6px 0 14px;
+  font-size: 12px;
+  color: #888;
+}
+
+.matches-react-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.matches-react-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 6px 6px 14px;
+  border-radius: 30px;
+  background: var(--theme-tint);
+}
+
+.matches-react-name {
+  color: var(--theme-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.matches-react-name:focus-visible {
+  outline: 3px solid #829b57;
+  outline-offset: 2px;
+}
+
+.matches-react-buttons {
+  display: flex;
+  gap: 4px;
+}
+
+.matches-react-button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: #ffffff;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.15s ease, transform 0.15s ease, border-color 0.15s ease;
+}
+
+.matches-react-button:hover {
+  opacity: 1;
+  transform: scale(1.08);
+}
+
+.matches-react-button[aria-pressed="true"] {
+  opacity: 1;
+  border-color: var(--theme-ink);
+}
+
+.matches-react-button:focus-visible {
+  outline: 3px solid #829b57;
+  outline-offset: 2px;
 }
 
 /* Buttons */
