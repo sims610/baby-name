@@ -818,6 +818,56 @@ export function getNameInfo(name: string): NameInfo | null {
   return key ? { name: key, ...nameInfo[key] } : null;
 }
 
+// ---- Name meanings looked up with Gemini (see nameMeaning.ts) ----
+
+interface NameMeaningRow extends RowDataPacket {
+  name: string;
+  origin: string;
+  meaning: string;
+}
+
+/** Saved meanings for these names, keyed by lowercased name. One query, however many names. */
+export async function getCachedMeanings(names: string[]): Promise<Map<string, NameInfo>> {
+  const unique = [...new Set(names.map((n) => n.toLowerCase()))];
+  const found = new Map<string, NameInfo>();
+  if (unique.length === 0) {
+    return found;
+  }
+  const [rows] = await db.query<NameMeaningRow[]>('SELECT name, origin, meaning FROM name_meanings WHERE name IN (?)', [
+    unique,
+  ]);
+  for (const { name, origin, meaning } of rows) {
+    found.set(name.toLowerCase(), { name, origin, meaning });
+  }
+  return found;
+}
+
+/** Saves a looked-up meaning. If another request saved the same name first, theirs is kept. */
+export async function saveMeaning({ name, origin, meaning }: NameInfo): Promise<void> {
+  await db.execute('INSERT IGNORE INTO name_meanings (name, origin, meaning, created_at) VALUES (?, ?, ?, ?)', [
+    name,
+    origin,
+    meaning,
+    Date.now(),
+  ]);
+}
+
+/**
+ * Fills in origin and meaning for names that show "Unknown" but have a saved meaning.
+ * Only reads what's already saved: it never calls Gemini, so lists stay fast.
+ */
+export async function withCachedMeanings<T extends BabyName>(names: T[]): Promise<T[]> {
+  const unknown = names.filter((n) => n.origin === 'Unknown' && n.meaning === 'Unknown');
+  if (unknown.length === 0) {
+    return names;
+  }
+  const meanings = await getCachedMeanings(unknown.map((n) => n.name));
+  return names.map((n) => {
+    const info = n.origin === 'Unknown' && n.meaning === 'Unknown' ? meanings.get(n.name.toLowerCase()) : undefined;
+    return info && info.origin !== 'Unknown' ? { ...n, origin: info.origin, meaning: info.meaning } : n;
+  });
+}
+
 const SEARCH_LIMIT = 30;
 
 /**

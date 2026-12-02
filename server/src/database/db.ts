@@ -186,6 +186,15 @@ const SCHEMA = [
     CONSTRAINT like_digests_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 
+  // Origin and meaning of first names that aren't in the built-in list (nameInfo.ts),
+  // looked up once with Gemini and kept for everyone. Not tied to a user.
+  `CREATE TABLE IF NOT EXISTS name_meanings (
+    name       VARCHAR(50)  COLLATE utf8mb4_0900_as_ci NOT NULL PRIMARY KEY,
+    origin     VARCHAR(255) NOT NULL,
+    meaning    VARCHAR(500) NOT NULL,
+    created_at BIGINT       NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+
   // Messages from the Contact form. Kept if the sender's account is deleted.
   `CREATE TABLE IF NOT EXISTS contact_messages (
     id          CHAR(36)      NOT NULL PRIMARY KEY,
@@ -230,6 +239,7 @@ export async function resetDatabase(): Promise<void> {
   }
   // Deleting users cascades to every table that belongs to a user.
   await db.query('DELETE FROM contact_messages');
+  await db.query('DELETE FROM name_meanings');
   await db.query('DELETE FROM users');
 }
 
