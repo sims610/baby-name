@@ -83,6 +83,17 @@ describe('GET /api/name/info/:name with lookups', () => {
     expect(lookup).not.toHaveBeenCalled();
   });
 
+  test('a corrected meaning in the built-in list wins, without a lookup', async () => {
+    const token = await registerUser();
+    const lookup = fakeLookup();
+
+    const res = await info(token, 'nwannediya').expect(200);
+
+    expect(res.body).toEqual({ name: 'Nwannediya', ...nameInfo.Nwannediya });
+    expect(res.body.meaning).toContain("her husband's sibling");
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
   test('is 404 without a lookup configured, as before', async () => {
     const token = await registerUser();
 
