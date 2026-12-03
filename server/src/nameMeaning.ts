@@ -4,6 +4,7 @@
 //
 // Configure with an environment variable (see server/.env.example):
 //   GEMINI_API_KEY  free key from https://aistudio.google.com; without it, unknown names stay unknown
+//   GEMINI_MODEL    optional, defaults to gemini-3.5-flash-lite
 
 import type { NameInfo } from 'shared';
 import { getCachedMeanings, getNameInfo, saveMeaning } from './database/database.ts';
@@ -20,8 +21,14 @@ export class MeaningRateLimitError extends Error {}
  */
 export class MeaningUnavailableError extends Error {}
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
-const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+// Google retires models for new keys now and then (gemini-2.5-flash went in late 2026);
+// GEMINI_MODEL switches to another without a code change.
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+function geminiEndpoint(): string {
+  const model = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+}
 
 // Column sizes in the name_meanings table.
 const MAX_NAME_LENGTH = 50;
@@ -56,7 +63,7 @@ function prompt(name: string): string {
 }
 
 const geminiLookup: MeaningLookup = async (name) => {
-  const response = await fetch(GEMINI_ENDPOINT, {
+  const response = await fetch(geminiEndpoint(), {
     method: 'POST',
     headers: {
       'x-goog-api-key': process.env.GEMINI_API_KEY ?? '',

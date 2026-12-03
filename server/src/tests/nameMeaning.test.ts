@@ -32,6 +32,7 @@ afterEach(() => {
   setMeaningLookup(null);
   jest.restoreAllMocks();
   delete process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_MODEL;
 });
 
 describe('normalizeName', () => {
@@ -143,8 +144,20 @@ describe('the Gemini request', () => {
 
     expect(result).toEqual({ name: 'Philippus', origin: 'Greek', meaning: 'Lover of horses.' });
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toContain('gemini-2.5-flash:generateContent');
+    expect(url).toContain('/models/gemini-3.5-flash-lite:generateContent');
     expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('test-key');
+  });
+
+  test('GEMINI_MODEL picks another model', async () => {
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.GEMINI_MODEL = 'gemini-next';
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({ candidates: [{ content: { parts: [{ text: '{"origin":"Latin","meaning":"Light."}' }] } }] }),
+    );
+
+    await getNameMeaning('Lucinda');
+
+    expect(fetchSpy.mock.calls[0][0]).toContain('/models/gemini-next:generateContent');
   });
 
   test('a 429 from Gemini saves nothing', async () => {
