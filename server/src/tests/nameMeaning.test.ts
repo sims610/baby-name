@@ -32,6 +32,7 @@ afterEach(() => {
   setMeaningLookup(null);
   jest.restoreAllMocks();
   delete process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_MODEL;
 });
 
 describe('normalizeName', () => {
@@ -79,6 +80,17 @@ describe('GET /api/name/info/:name with lookups', () => {
     const res = await info(token, 'hazel').expect(200);
 
     expect(res.body).toEqual({ name: 'Hazel', ...nameInfo.Hazel });
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  test('a corrected meaning in the built-in list wins, without a lookup', async () => {
+    const token = await registerUser();
+    const lookup = fakeLookup();
+
+    const res = await info(token, 'nwannediya').expect(200);
+
+    expect(res.body).toEqual({ name: 'Nwannediya', ...nameInfo.Nwannediya });
+    expect(res.body.meaning).toContain("her husband's sibling");
     expect(lookup).not.toHaveBeenCalled();
   });
 
@@ -143,8 +155,20 @@ describe('the Gemini request', () => {
 
     expect(result).toEqual({ name: 'Philippus', origin: 'Greek', meaning: 'Lover of horses.' });
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toContain('gemini-2.5-flash:generateContent');
+    expect(url).toContain('/models/gemini-3.5-flash-lite:generateContent');
     expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('test-key');
+  });
+
+  test('GEMINI_MODEL picks another model', async () => {
+    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.GEMINI_MODEL = 'gemini-next';
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      Response.json({ candidates: [{ content: { parts: [{ text: '{"origin":"Latin","meaning":"Light."}' }] } }] }),
+    );
+
+    await getNameMeaning('Lucinda');
+
+    expect(fetchSpy.mock.calls[0][0]).toContain('/models/gemini-next:generateContent');
   });
 
   test('a 429 from Gemini saves nothing', async () => {

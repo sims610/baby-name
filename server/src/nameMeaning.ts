@@ -4,6 +4,7 @@
 //
 // Configure with an environment variable (see server/.env.example):
 //   GEMINI_API_KEY  free key from https://aistudio.google.com; without it, unknown names stay unknown
+//   GEMINI_MODEL    optional, defaults to gemini-3.5-flash-lite
 
 import type { NameInfo } from 'shared';
 import { getCachedMeanings, getNameInfo, saveMeaning } from './database/database.ts';
@@ -20,8 +21,14 @@ export class MeaningRateLimitError extends Error {}
  */
 export class MeaningUnavailableError extends Error {}
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
-const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+// Google retires models for new keys now and then (gemini-2.5-flash went in late 2026);
+// GEMINI_MODEL switches to another without a code change.
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+function geminiEndpoint(): string {
+  const model = process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+}
 
 // Column sizes in the name_meanings table.
 const MAX_NAME_LENGTH = 50;
@@ -48,15 +55,20 @@ export function normalizeName(name: string): string | null {
 function prompt(name: string): string {
   return [
     `What is the origin and meaning of the first name "${name}"?`,
-    'Reply with JSON: "origin" is the language or culture it comes from in a few words (like "Hebrew" or "Old Norse"),',
-    'and "meaning" is one or two short sentences on what it means, like:',
-    '{"origin": "Germanic", "meaning": "From adal: \\"noble.\\" A medieval name revived in the 1800s."}',
-    `If "${name}" isn't a first name you know, reply {"origin": "${UNKNOWN}", "meaning": "${UNKNOWN}"}. Don't guess.`,
+    // Asking for the word-by-word breakdown first noticeably improves compound names
+    // (Igbo, Yoruba, Akan and the like); the breakdown itself isn't saved or shown.
+    'Many names, especially in African languages such as Igbo, Yoruba or Akan, are compounds or short sentences:',
+    'first split the name into its parts and translate each part, then give the meaning of the whole as people who use the name understand it.',
+    'Reply with JSON: "parts" is your word-by-word breakdown,',
+    '"origin" is the language or culture it comes from in a few words (like "Hebrew" or "Igbo"),',
+    'and "meaning" is one or two short sentences: the literal meaning in quotes, then what the name expresses, like:',
+    '{"parts": "adal = noble", "origin": "Germanic", "meaning": "From adal: \\"noble.\\" A medieval name revived in the 1800s."}',
+    `If "${name}" isn't a first name you know, reply with "${UNKNOWN}" for origin and meaning. Don't guess.`,
   ].join(' ');
 }
 
 const geminiLookup: MeaningLookup = async (name) => {
-  const response = await fetch(GEMINI_ENDPOINT, {
+  const response = await fetch(geminiEndpoint(), {
     method: 'POST',
     headers: {
       'x-goog-api-key': process.env.GEMINI_API_KEY ?? '',
@@ -68,8 +80,10 @@ const geminiLookup: MeaningLookup = async (name) => {
         responseMimeType: 'application/json',
         responseSchema: {
           type: 'OBJECT',
-          properties: { origin: { type: 'STRING' }, meaning: { type: 'STRING' } },
-          required: ['origin', 'meaning'],
+          properties: { parts: { type: 'STRING' }, origin: { type: 'STRING' }, meaning: { type: 'STRING' } },
+          required: ['parts', 'origin', 'meaning'],
+          // The breakdown comes first, so the meaning is written with it in view.
+          propertyOrdering: ['parts', 'origin', 'meaning'],
         },
         temperature: 0.2,
       },

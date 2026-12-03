@@ -1,5 +1,6 @@
 // Origin and meaning for each first name in fakeData.ts (both demo trees). WikiTree only gives us
-// names, so this lookup fills in the story behind them until we have a real source.
+// names, so this lookup fills in the story behind them. Other names are looked up with Gemini
+// (nameMeaning.ts); correct its mistakes by adding the name at the bottom of this list.
 // Keep meanings to a sentence or two: they're shown on the Discover card.
 
 export interface NameInfo {
@@ -49,4 +50,12 @@ export const nameInfo: Record<string, NameInfo> = {
   Thomas: { origin: 'Aramaic', meaning: '"Twin." One of the twelve apostles, remembered as Doubting Thomas.' },
   Violet: { origin: 'Latin', meaning: 'From viola, the violet flower. A Victorian favorite that stood for faithfulness.' },
   Walter: { origin: 'Germanic', meaning: 'From Waldhar: "ruler of the army." Brought to England by the Normans.' },
+
+  // Corrections: family-tree names Gemini got wrong (see nameMeaning.ts). Names here are
+  // never sent to Gemini, and these win over anything saved in the name_meanings table.
+  Nwannediya: {
+    origin: 'Igbo',
+    meaning:
+      'From nwanne (sibling, kin) + di (husband) + ya (her): "her husband\'s sibling." A blessing for a close, loving marriage in which a wife is her husband\'s closest kin.',
+  },
 };
