@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type SubmitEvent } from "react";
-import { Link, NavLink, useNavigate } from "react-router";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
 import { CHANGE_PASSWORD_PAGE_PATH, LOGIN_PATH, isLinkVisible } from "@/auth/config";
 import type { User } from "shared";
 import { useAuth } from "@/auth/useAuth";
@@ -18,6 +18,42 @@ export default function Header() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
+  const [navOpen, setNavOpen] = useState(false);
+  const navId = useId();
+  const headerMainRef = useRef<HTMLDivElement>(null);
+  const navToggleRef = useRef<HTMLButtonElement>(null);
+  const { pathname, search } = useLocation();
+
+  // Close the phone menu whenever the page changes.
+  useEffect(() => {
+    setNavOpen(false);
+  }, [pathname, search]);
+
+  // While the phone menu is open: close on a tap outside the header or Escape.
+  useEffect(() => {
+    if (!navOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (!headerMainRef.current?.contains(event.target as Node)) {
+        setNavOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setNavOpen(false);
+        navToggleRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [navOpen]);
 
   // Opens the search page. Signed-out visitors are sent to log in first.
   function handleSubmit(e: SubmitEvent<HTMLFormElement>) {
@@ -41,14 +77,18 @@ export default function Header() {
         )}
       </div>
 
-      <div className="site-header__main">
+      <div className="site-header__main" ref={headerMainRef}>
         <Link to="/" className="site-header__logo">
           <img src={`${import.meta.env.BASE_URL}LittleRoots_Logo_Title.png`} alt="LittleRoots" />
         </Link>
 
-        <nav className="site-header__nav" aria-label="Main">
+        <nav
+          id={navId}
+          className={`site-header__nav${navOpen ? " site-header__nav--open" : ""}`}
+          aria-label="Main"
+        >
           {NAV_LINKS.filter(({ to }) => isLinkVisible(to, Boolean(user))).map(({ to, label }) => (
-            <NavLink key={to} to={to} end={to === "/"}>
+            <NavLink key={to} to={to} end={to === "/"} onClick={() => setNavOpen(false)}>
               {label}
             </NavLink>
           ))}
@@ -69,6 +109,23 @@ export default function Header() {
             </svg>
           </button>
         </form>
+
+        {/* Phones only (shown by CSS): the three-line button that opens the nav. */}
+        <button
+          ref={navToggleRef}
+          type="button"
+          className="site-header__menu-toggle"
+          aria-expanded={navOpen}
+          aria-controls={navId}
+          aria-label={navOpen ? "Close menu" : "Open menu"}
+          onClick={() => setNavOpen((prev) => !prev)}
+        >
+          <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+            <line className="menu-toggle__line menu-toggle__line--top" x1="4" y1="6" x2="20" y2="6" />
+            <line className="menu-toggle__line menu-toggle__line--middle" x1="4" y1="12" x2="20" y2="12" />
+            <line className="menu-toggle__line menu-toggle__line--bottom" x1="4" y1="18" x2="20" y2="18" />
+          </svg>
+        </button>
       </div>
     </header>
   );
