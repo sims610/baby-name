@@ -122,6 +122,88 @@
   visibility: visible;
 }
 
+.privacy-share {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 20px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: #f7f8f4;
+}
+
+.privacy-share-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #302b28;
+}
+
+.privacy-share-row {
+  display: flex;
+  gap: 10px;
+}
+
+.privacy-share-url {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1.5px solid #e3e3e3;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #444;
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.privacy-share-url:focus-visible {
+  outline: 3px solid #829b57;
+  outline-offset: 2px;
+}
+
+.privacy-share-btn {
+  flex-shrink: 0;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 50px;
+  background: var(--theme-pastel);
+  color: #333;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.privacy-share-btn:hover:not(:disabled) {
+  background: var(--theme-pastel-hover);
+}
+
+.privacy-share-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.privacy-share-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #888;
+}
+
+.privacy-share-reset {
+  padding: 0;
+  border: none;
+  background: none;
+  color: #5f7a35;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.privacy-share-reset:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
 .privacy-error {
   margin-top: 16px;
 }
@@ -135,6 +217,14 @@
 @media (max-width: 768px) {
   .privacy {
     padding: 24px 22px;
+  }
+
+  .privacy-share-row {
+    flex-wrap: wrap;
+  }
+
+  .privacy-share-url {
+    flex-basis: 100%;
   }
 }
 

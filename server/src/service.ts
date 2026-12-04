@@ -8,6 +8,7 @@ import { GEDCOM_BODY_LIMIT, gedcomRouter } from './routes/gedcomRouter.ts';
 import { partnerRouter } from './routes/partnerRouter.ts';
 import { settingsRouter } from './routes/settingsRouter.ts';
 import { pushRouter } from './routes/pushRouter.ts';
+import { shareRouter } from './routes/shareRouter.ts';
 
 interface HttpError extends Error {
   statusCode?: number;
@@ -61,6 +62,7 @@ apiRouter.use('/gedcom', gedcomRouter);
 apiRouter.use('/partner', partnerRouter);
 apiRouter.use('/settings', settingsRouter);
 apiRouter.use('/push', pushRouter);
+apiRouter.use('/share', shareRouter);
 
 apiRouter.use('/docs', (req: Request, res: Response) => {
   res.json({
@@ -69,6 +71,7 @@ apiRouter.use('/docs', (req: Request, res: Response) => {
       ...nameRouter.docs,
       ...partnerRouter.docs,
       ...settingsRouter.docs,
+      ...shareRouter.docs,
       ...pushRouter.docs,
       ...contactRouter.docs,
       ...wikitreeRouter.docs,

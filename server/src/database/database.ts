@@ -13,6 +13,7 @@ import type {
   NotificationPreferences,
   Partner,
   PartnerMatches,
+  SharedFavorites,
   User,
 } from 'shared';
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from 'mysql2/promise';
@@ -540,6 +541,56 @@ export async function setVisibility(userId: string, visibility: FavoritesVisibil
      ON DUPLICATE KEY UPDATE favorites_visibility = new.favorites_visibility`,
     [userId, visibility],
   );
+}
+
+// ---- Share links ("anyone with the link") ----
+
+/** 16 random bytes as base64url: 22 characters, too many to guess. */
+function newShareToken(): string {
+  return randomBytes(16).toString('base64url');
+}
+
+/** The token in the user's share link. Made on first use. */
+export async function getShareToken(userId: string): Promise<string> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [rows] = await db.execute<({ token: string } & RowDataPacket)[]>(
+      'SELECT token FROM share_links WHERE user_id = ?',
+      [userId],
+    );
+    if (rows[0]) {
+      return rows[0].token;
+    }
+    // IGNORE: if another request just made this user's token, the next pass finds it.
+    await db.execute('INSERT IGNORE INTO share_links (token, user_id) VALUES (?, ?)', [newShareToken(), userId]);
+  }
+  throw new Error(`Could not create a share link for user ${userId}`);
+}
+
+/** Replaces the user's share token, so links sent before stop working. */
+export async function resetShareToken(userId: string): Promise<string> {
+  const token = newShareToken();
+  await db.execute(
+    `INSERT INTO share_links (token, user_id) VALUES (?, ?) AS new
+     ON DUPLICATE KEY UPDATE token = new.token`,
+    [token, userId],
+  );
+  return token;
+}
+
+/** What a share link shows, or null if the token is unknown or its owner no longer shares publicly. */
+export async function getSharedFavorites(token: string): Promise<SharedFavorites | null> {
+  const [rows] = await db.execute<({ user_id: string; name: string } & RowDataPacket)[]>(
+    `SELECT share_links.user_id, users.name
+     FROM share_links JOIN users ON users.id = share_links.user_id
+     WHERE share_links.token = ?`,
+    [token],
+  );
+  const owner = rows[0];
+  if (!owner || (await getVisibility(owner.user_id)) !== 'public') {
+    return null;
+  }
+  const [favorites, shortlist] = await Promise.all([listFavorites(owner.user_id), getShortlist(owner.user_id)]);
+  return { name: owner.name.trim().split(/\s+/)[0] ?? '', favorites, shortlist };
 }
 
 /** The user's favorites compared with their partner's, or null without a partner. */

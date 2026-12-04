@@ -37,7 +37,7 @@ const faqs = [
   {
     question: "Who can see my favorites?",
     answer:
-      "You decide in your Dashboard. Choose \"Only me\" to keep them private, even from your partner, or share them with your linked partner. Sharing with family through a link is coming soon.",
+      "You decide in your Dashboard. Choose \"Only me\" to keep them private, even from your partner, share them with your linked partner, or choose \"Anyone with the link\" to get a link you can send to family and friends. They can see your favorites and top picks without an account, and you can turn the link off or replace it at any time.",
   },
 ];
 

@@ -44,6 +44,15 @@ export interface NameInfo {
 /** Who can see a user's favorites. */
 export type FavoritesVisibility = 'private' | 'partner' | 'public';
 
+/** What anyone with a user's share link sees. */
+export interface SharedFavorites {
+  /** The owner's first name only. */
+  name: string;
+  favorites: FavoriteName[];
+  /** Top picks, best first. */
+  shortlist: string[];
+}
+
 /** The account a user linked with to compare favorites. */
 export interface Partner {
   name: string;

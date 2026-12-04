@@ -26,7 +26,7 @@ const options: { value: FavoritesVisibility; title: string; description: string;
   {
     value: "public",
     title: "Anyone with the link",
-    description: "Your partner sees them now. Sharing a link with family is coming soon.",
+    description: "Anyone you send your link to can see your favorites and top picks. Your partner still sees them too.",
     icon: "✦",
   },
 ];
@@ -91,11 +91,98 @@ export default function PrivacySettings() {
         ))}
       </fieldset>
 
+      {visibility === "public" && <ShareLink />}
+
       {error && (
         <div className="privacy-error">
           <Notice variant="error">{error}</Notice>
         </div>
       )}
     </section>
+  );
+}
+
+/** The user's "anyone with the link" address, to copy or share. Shown while visibility is public. */
+function ShareLink() {
+  const { authRequest } = useAuth();
+  const [token, setToken] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [resetting, setResetting] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    authRequest<{ token: string }>("/share", { signal: controller.signal })
+      .then((data) => setToken(data.token))
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : "Couldn't load your link.");
+      });
+    return () => controller.abort();
+  }, [authRequest]);
+
+  // BASE_URL keeps the link right when the app runs from a subpath.
+  const url = token ? new URL(`${import.meta.env.BASE_URL}shared/${token}`, window.location.origin).toString() : "";
+  const canShare = typeof navigator.share === "function";
+
+  const copy = () => {
+    void navigator.clipboard?.writeText(url).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    });
+  };
+
+  const share = () => {
+    navigator.share({ title: "Our baby name favorites", url }).catch(() => {
+      // Closing the share sheet rejects too; nothing to tell the user.
+    });
+  };
+
+  const reset = async () => {
+    setResetting(true);
+    setError(null);
+    try {
+      const data = await authRequest<{ token: string }>("/share/reset", { method: "POST" });
+      setToken(data.token);
+      setCopied(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Couldn't make a new link. Please try again.");
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  return (
+    <div className="privacy-share">
+      <label className="privacy-share-label" htmlFor="privacy-share-url">
+        Your share link
+      </label>
+      <div className="privacy-share-row">
+        <input
+          id="privacy-share-url"
+          className="privacy-share-url"
+          readOnly
+          value={token ? url : "Making your link…"}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <button type="button" className="privacy-share-btn theme-default" onClick={copy} disabled={!token}>
+          {copied ? "Copied" : "Copy"}
+        </button>
+        {canShare && (
+          <button type="button" className="privacy-share-btn theme-default" onClick={share} disabled={!token}>
+            Share
+          </button>
+        )}
+      </div>
+      <p className="privacy-share-note">
+        Anyone with this link can see your favorites without signing in. Choose another option above to turn it off,
+        or{" "}
+        <button type="button" className="privacy-share-reset" onClick={reset} disabled={!token || resetting}>
+          {resetting ? "making a new link…" : "make a new link"}
+        </button>{" "}
+        so the old one stops working.
+      </p>
+      {error && <Notice variant="error">{error}</Notice>}
+    </div>
   );
 }

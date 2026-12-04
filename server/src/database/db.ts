@@ -94,6 +94,14 @@ const SCHEMA = [
     CONSTRAINT invite_codes_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 
+  // The secret in a user's "anyone with the link" favorites page. The page only
+  // works while the user's favorites_visibility is 'public'. Replaced to revoke old links.
+  `CREATE TABLE IF NOT EXISTS share_links (
+    token   CHAR(22) COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    user_id CHAR(36) NOT NULL UNIQUE,
+    CONSTRAINT share_links_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+
   // Names the user swiped left on in Discover, so later rounds skip them (liked
   // names are skipped through favorites). Same collation as favorites.name.
   `CREATE TABLE IF NOT EXISTS passed_names (

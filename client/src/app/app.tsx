@@ -21,6 +21,7 @@ const SearchView = lazy(() => import("@/views/SearchView"));
 const ForgotPasswordView = lazy(() => import("@/views/ForgotPasswordView"));
 const ResetPasswordView = lazy(() => import("@/views/ResetPasswordView"));
 const ChangePasswordView = lazy(() => import("@/views/ChangePasswordView"));
+const SharedFavoritesView = lazy(() => import("@/views/SharedFavoritesView"));
 
 const routes: RouteObject[] = [
   {
@@ -33,6 +34,8 @@ const routes: RouteObject[] = [
       { path: "forgot-password", element: <ForgotPasswordView /> },
       { path: "reset-password", element: <ResetPasswordView /> },
       { path: "about", element: <AboutView /> },
+      // Someone's favorites, open to anyone with the link (see the Dashboard's Privacy setting).
+      { path: "shared/:token", element: <SharedFavoritesView /> },
       // Signed-in users only. Keep in sync with MEMBERS_ONLY_PATHS in auth/config.ts,
       // which hides the matching header and footer links.
       {
