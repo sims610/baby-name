@@ -8,6 +8,7 @@ import type {
   GedcomImport,
   NameGender,
   NameInfo,
+  NameModernization,
   NameReaction,
   NotificationPreferences,
   Partner,
@@ -316,19 +317,21 @@ function isDeadlock(error: unknown): boolean {
 interface FavoriteRow extends RowDataPacket {
   name: string;
   gender: NameGender | null;
+  variant_of: string | null;
 }
 
-function toFavorite({ name, gender }: FavoriteRow): FavoriteName {
-  return gender ? { name, gender } : { name };
+function toFavorite({ name, gender, variant_of }: FavoriteRow): FavoriteName {
+  return { name, ...(gender ? { gender } : {}), ...(variant_of ? { variantOf: variant_of } : {}) };
 }
 
 /** Saves a favorite. Returns all favorites, or null if the name was already saved (ignoring case). */
 export async function addFavorite(userId: string, favorite: FavoriteName): Promise<FavoriteName[] | null> {
   try {
-    await db.execute('INSERT INTO favorites (user_id, name, gender) VALUES (?, ?, ?)', [
+    await db.execute('INSERT INTO favorites (user_id, name, gender, variant_of) VALUES (?, ?, ?, ?)', [
       userId,
       favorite.name,
       favorite.gender ?? null,
+      favorite.variantOf ?? null,
     ]);
   } catch (error) {
     if (isDuplicateKey(error)) {
@@ -341,7 +344,7 @@ export async function addFavorite(userId: string, favorite: FavoriteName): Promi
 
 /** The user's favorites, oldest first. */
 export async function listFavorites(userId: string): Promise<FavoriteName[]> {
-  const [rows] = await db.execute<FavoriteRow[]>('SELECT name, gender FROM favorites WHERE user_id = ? ORDER BY id', [
+  const [rows] = await db.execute<FavoriteRow[]>('SELECT name, gender, variant_of FROM favorites WHERE user_id = ? ORDER BY id', [
     userId,
   ]);
   return rows.map(toFavorite);
@@ -866,6 +869,34 @@ export async function withCachedMeanings<T extends BabyName>(names: T[]): Promis
     const info = n.origin === 'Unknown' && n.meaning === 'Unknown' ? meanings.get(n.name.toLowerCase()) : undefined;
     return info && info.origin !== 'Unknown' ? { ...n, origin: info.origin, meaning: info.meaning } : n;
   });
+}
+
+// ---- Modern versions of names, asked of Claude (see nameModernizations.ts) ----
+
+interface NameModernizationRow extends RowDataPacket {
+  modernizations: NameModernization[] | string;
+}
+
+/** Saved modern versions of a name, or null if it hasn't been modernized yet. */
+export async function getCachedModernizations(name: string): Promise<NameModernization[] | null> {
+  const [rows] = await db.execute<NameModernizationRow[]>(
+    'SELECT modernizations FROM name_modernizations WHERE name = ?',
+    [name],
+  );
+  if (rows.length === 0) {
+    return null;
+  }
+  const value = rows[0].modernizations;
+  return typeof value === 'string' ? JSON.parse(value) : value;
+}
+
+/** Saves modern versions of a name. If another request saved the same name first, theirs is kept. */
+export async function saveModernizations(name: string, modernizations: NameModernization[]): Promise<void> {
+  await db.execute('INSERT IGNORE INTO name_modernizations (name, modernizations, created_at) VALUES (?, ?, ?)', [
+    name,
+    JSON.stringify(modernizations),
+    Date.now(),
+  ]);
 }
 
 const SEARCH_LIMIT = 30;

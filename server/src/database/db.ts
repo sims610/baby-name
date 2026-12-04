@@ -1,5 +1,5 @@
 import mysql from 'mysql2/promise';
-import type { Pool, PoolOptions } from 'mysql2/promise';
+import type { Pool, PoolOptions, RowDataPacket } from 'mysql2/promise';
 
 // Persistent storage for everything the app saves, in MySQL.
 //
@@ -72,6 +72,7 @@ const SCHEMA = [
     name           VARCHAR(50)  COLLATE utf8mb4_0900_as_ci NOT NULL,
     gender         ENUM('boy', 'girl') NULL,
     shortlist_rank TINYINT      NULL,
+    variant_of     VARCHAR(50)  NULL, -- the name this one modernizes, if it was saved as a modern take
     UNIQUE KEY favorites_user_name (user_id, name),
     UNIQUE KEY favorites_user_rank (user_id, shortlist_rank),
     CONSTRAINT favorites_user FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
@@ -195,6 +196,14 @@ const SCHEMA = [
     created_at BIGINT       NOT NULL
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
 
+  // Modern versions of first names, asked of Claude once and kept for everyone (see
+  // nameModernizations.ts). A JSON list of { name, reason }. Not tied to a user.
+  `CREATE TABLE IF NOT EXISTS name_modernizations (
+    name           VARCHAR(50) COLLATE utf8mb4_0900_as_ci NOT NULL PRIMARY KEY,
+    modernizations JSON        NOT NULL,
+    created_at     BIGINT      NOT NULL
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci`,
+
   // Messages from the Contact form. Kept if the sender's account is deleted.
   `CREATE TABLE IF NOT EXISTS contact_messages (
     id          CHAR(36)      NOT NULL PRIMARY KEY,
@@ -230,6 +239,25 @@ export async function initDatabase(): Promise<void> {
   for (const statement of SCHEMA) {
     await db.query(statement);
   }
+  await addMissingColumns();
+}
+
+/**
+ * Columns added after a table was first created. CREATE TABLE IF NOT EXISTS leaves
+ * existing tables alone, so databases from before a column existed get it here.
+ */
+const ADDED_COLUMNS = [{ table: 'favorites', column: 'variant_of', definition: 'VARCHAR(50) NULL' }];
+
+async function addMissingColumns(): Promise<void> {
+  for (const { table, column, definition } of ADDED_COLUMNS) {
+    const [rows] = await db.query<RowDataPacket[]>(
+      'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+      [table, column],
+    );
+    if (rows.length === 0) {
+      await db.query(`ALTER TABLE ${db.escapeId(table)} ADD COLUMN ${db.escapeId(column)} ${definition}`);
+    }
+  }
 }
 
 /** Empties every table. Tests only: refuses to run against the app's database. */
@@ -240,6 +268,7 @@ export async function resetDatabase(): Promise<void> {
   // Deleting users cascades to every table that belongs to a user.
   await db.query('DELETE FROM contact_messages');
   await db.query('DELETE FROM name_meanings');
+  await db.query('DELETE FROM name_modernizations');
   await db.query('DELETE FROM users');
 }
 

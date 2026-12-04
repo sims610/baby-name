@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useParams, useSearchParams } from "react-router";
-import type { NameGender, NameInfo, NameRoot } from "shared";
+import { Link, useParams, useSearchParams } from "react-router";
+import type { NameGender, NameInfo, NameModernization, NameRoot } from "shared";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/auth/useAuth";
 import { useDemoMode } from "@/auth/useDemoMode";
@@ -16,6 +16,8 @@ const genderLabels: Record<NameGender | "any", string> = { boy: "♂ Boy", girl:
 
 const isGender = (value: string | null | undefined): value is NameGender => value === "boy" || value === "girl";
 
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /** Route-level page for `/names/:name`: one name's story, and what you've decided about it. */
 export default function NameDetailView() {
   const { name: rawName = "" } = useParams();
@@ -27,10 +29,20 @@ export default function NameDetailView() {
   const [info, setInfo] = useState<NameInfo | null>(null);
   const [infoState, setInfoState] = useState<"loading" | "found" | "unknown" | "error">("loading");
   const [roots, setRoots] = useState<NameRoot[]>([]);
+  const [modernizations, setModernizations] = useState<NameModernization[]>([]);
+  const [modernState, setModernState] = useState<"loading" | "found" | "unavailable" | "variant">("loading");
   const [lastName, setLastName] = useState(() => {
     const parts = user?.name.trim().split(/\s+/) ?? [];
     return parts.length > 1 ? parts[parts.length - 1] : "";
   });
+
+  const saved = lists.favorites.find((f) => sameName(f.name, rawName));
+  // The name this one is a modern take on: remembered with the favorite, or passed along by the link
+  // from the original's page so it works before the modern version is saved.
+  const fromParam = searchParams.get("from");
+  const original = saved?.variantOf ?? (fromParam && !sameName(fromParam, rawName) ? fromParam : undefined);
+  // Until the favorites have loaded we can't tell whether this name was saved as a modern take.
+  const listsReady = !lists.loading;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -49,11 +61,39 @@ export default function NameDetailView() {
     return () => controller.abort();
   }, [authRequest, rawName]);
 
-  // Ancestors who had this name. Quietly empty when the tree can't be read (e.g. no WikiTree sign-in or imported tree).
+  // Modern versions of this name. A name that is itself a modern take is never modernized again:
+  // no request is made, and the card points back to the original instead.
+  useEffect(() => {
+    if (original) {
+      setModernizations([]);
+      setModernState("variant");
+      return;
+    }
+    setModernState("loading");
+    if (!listsReady) return;
+    const controller = new AbortController();
+    authRequest<{ modernizations: NameModernization[] }>(`/name/modernizations/${encodeURIComponent(rawName)}`, {
+      signal: controller.signal,
+    })
+      .then((data) => {
+        setModernizations(data.modernizations);
+        setModernState(data.modernizations.length > 0 ? "found" : "unavailable");
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setModernizations([]);
+        setModernState("unavailable");
+      });
+    return () => controller.abort();
+  }, [authRequest, rawName, original, listsReady]);
+
+  // Ancestors who had this name (or, for a modern take, the original name). Quietly empty when
+  // the tree can't be read (e.g. no WikiTree sign-in or imported tree).
+  const rootsName = original ?? rawName;
   useEffect(() => {
     const controller = new AbortController();
     const source = demoMode ? "demo" : "wikitree";
-    authRequest<{ roots: NameRoot[] }>(`/name/roots/${encodeURIComponent(rawName)}?source=${source}`, {
+    authRequest<{ roots: NameRoot[] }>(`/name/roots/${encodeURIComponent(rootsName)}?source=${source}`, {
       signal: controller.signal,
     })
       .then((data) => setRoots(data.roots))
@@ -61,9 +101,8 @@ export default function NameDetailView() {
         if (!controller.signal.aborted) setRoots([]);
       });
     return () => controller.abort();
-  }, [authRequest, rawName, demoMode]);
+  }, [authRequest, rootsName, demoMode]);
 
-  const saved = lists.favorites.find((f) => f.name.toLowerCase() === rawName.toLowerCase());
   const name = saved?.name ?? info?.name ?? rawName;
   const queryGender = searchParams.get("gender");
   const gender = saved?.gender ?? (isGender(queryGender) ? queryGender : undefined);
@@ -112,6 +151,12 @@ export default function NameDetailView() {
             {origin && <p className="name-detail-origin">{origin}</p>}
             <p className="name-detail-status">{status}</p>
 
+            {original && (
+              <p className="name-detail-variant-of">
+                A modern take on <Link to={nameDetailPath(original, gender)}>{original}</Link>
+              </p>
+            )}
+
             {roots.length > 0 && (
               <div className="name-detail-roots">
                 <span className="name-detail-roots-label">
@@ -141,7 +186,9 @@ export default function NameDetailView() {
                 className="name-action"
                 aria-pressed={favorite}
                 onClick={() =>
-                  favorite ? lists.removeFavorite(name) : lists.addFavorite({ name, gender, origin, meaning })
+                  favorite
+                    ? lists.removeFavorite(name)
+                    : lists.addFavorite({ name, gender, origin, meaning, ...(original ? { variantOf: original } : {}) })
                 }
               >
                 <span aria-hidden="true">{favorite ? "♥" : "♡"}</span> {favorite ? "Saved" : "Save to favorites"}
@@ -189,6 +236,52 @@ export default function NameDetailView() {
                     ? "We couldn't look up this name right now. Please try again."
                     : "We don't know this name's story yet."}
                 </p>
+              )}
+            </section>
+
+            <section className={`name-detail-card theme-${theme}`} aria-labelledby="name-modern-title">
+              <h2 id="name-modern-title">Make it modern</h2>
+              {modernState === "variant" && original ? (
+                <p className="name-detail-muted">
+                  {name} is already a modern take on{" "}
+                  <Link to={nameDetailPath(original, gender)}>{original}</Link>. See {original}'s page for its other
+                  modern versions.
+                </p>
+              ) : modernState === "loading" ? (
+                <p className="name-detail-muted" role="status">
+                  Dreaming up modern versions…
+                </p>
+              ) : modernState === "found" ? (
+                <ul className="name-detail-modern">
+                  {modernizations.map((modern) => {
+                    const modernSaved = lists.isFavorite(modern.name);
+                    return (
+                      <li key={modern.name}>
+                        <div>
+                          <Link className="name-detail-modern-name" to={nameDetailPath(modern.name, gender, name)}>
+                            {modern.name}
+                          </Link>
+                          <p>{modern.reason}</p>
+                        </div>
+                        <button
+                          type="button"
+                          className="name-action"
+                          aria-pressed={modernSaved}
+                          aria-label={modernSaved ? `Remove ${modern.name} from favorites` : `Save ${modern.name} to favorites`}
+                          onClick={() =>
+                            modernSaved
+                              ? lists.removeFavorite(modern.name)
+                              : lists.addFavorite({ name: modern.name, gender, variantOf: name })
+                          }
+                        >
+                          <span aria-hidden="true">{modernSaved ? "♥" : "♡"}</span> {modernSaved ? "Saved" : "Save"}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="name-detail-muted">Modern versions aren't available right now.</p>
               )}
             </section>
 

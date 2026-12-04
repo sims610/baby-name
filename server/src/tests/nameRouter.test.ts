@@ -129,6 +129,33 @@ describe('POST /api/name (save a favorite)', () => {
     const list = await request(app).get('/api/name/favorites').set('Authorization', `Bearer ${token}`);
     expect(list.body).toEqual({ favorites: [{ name: 'Hazel', gender: 'girl' }] });
   });
+
+  test('remembers which name a modern version was saved from', async () => {
+    const token = await registerUser();
+
+    await request(app)
+      .post('/api/name')
+      .set('Authorization', `Bearer ${token}`)
+      .send({ name: 'Millie', gender: 'girl', variantOf: ' Mildred ' })
+      .expect(201);
+
+    const list = await request(app).get('/api/name/favorites').set('Authorization', `Bearer ${token}`);
+    expect(list.body).toEqual({ favorites: [{ name: 'Millie', gender: 'girl', variantOf: 'Mildred' }] });
+  });
+
+  test('rejects a variantOf that is not a first name', async () => {
+    const token = await registerUser();
+
+    for (const variantOf of ['', 'R2D2', 42]) {
+      const res = await request(app)
+        .post('/api/name')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: 'Millie', variantOf });
+      expect(res.status).toBe(400);
+    }
+    const list = await request(app).get('/api/name/favorites').set('Authorization', `Bearer ${token}`);
+    expect(list.body).toEqual({ favorites: [] });
+  });
 });
 
 describe('GET /api/name/favorites (list favorites)', () => {

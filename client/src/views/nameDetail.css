@@ -130,6 +130,18 @@
   color: #777;
 }
 
+.name-detail-variant-of {
+  margin: -10px 0 22px;
+  font-size: 13px;
+  color: #777;
+}
+
+.name-detail-variant-of a,
+.name-detail-muted a {
+  color: var(--theme-accent, inherit);
+  font-weight: 600;
+}
+
 .name-detail-actions {
   display: flex;
   flex-wrap: wrap;
@@ -273,4 +285,47 @@
   .name-detail-cursive {
     font-size: 36px;
   }
+}
+
+/* "Make it modern": modern versions of the name, each with a save button */
+.name-detail-modern {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.name-detail-modern li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--theme-soft);
+}
+
+.name-detail-modern-name {
+  font-size: 18px;
+  font-weight: 600;
+  color: #302b28;
+  text-decoration: none;
+}
+
+.name-detail-modern-name:hover,
+.name-detail-modern-name:focus-visible {
+  text-decoration: underline;
+}
+
+.name-detail-modern p {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #666;
+}
+
+.name-detail-modern .name-action {
+  flex-shrink: 0;
 }

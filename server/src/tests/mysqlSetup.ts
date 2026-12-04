@@ -6,9 +6,10 @@ import { closeDatabase, initDatabase, resetDatabase } from '../database/db.ts';
 // can run in parallel and a file never sees another file's users.
 // Needs MySQL running: `docker compose up -d` from the repo root.
 
-// Tests never call the real Gemini API, even if a key is set in the shell;
-// tests that need lookups swap in a fake with setMeaningLookup.
+// Tests never call the real Gemini or Claude APIs, even if a key is set in the shell;
+// tests that need lookups swap in a fake with setMeaningLookup / setModernizationLookup.
 delete process.env.GEMINI_API_KEY;
+delete process.env.ANTHROPIC_API_KEY;
 
 beforeAll(async () => {
   await initDatabase();

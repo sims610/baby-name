@@ -39,8 +39,9 @@ export default function NameCard({ name, badge, actions }: NameCardProps) {
       </div>
 
       <h3>
-        <Link to={nameDetailPath(name.name, name.gender)}>{name.name}</Link>
+        <Link to={nameDetailPath(name.name, name.gender, name.variantOf)}>{name.name}</Link>
       </h3>
+      {name.variantOf && <p className="name-tile-variant-of">A modern take on {name.variantOf}</p>}
 
       {(origin || meaning) && (
         <dl className="name-tile-details">

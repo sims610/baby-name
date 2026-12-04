@@ -27,6 +27,7 @@ import { fakeNameCandidates, fakePartnerNameCandidates, relationName, toNameCand
 import type { NameCandidate } from '../names.ts';
 import { fetchWikiTreeAncestors, WikiTreeTreeNotReadyError } from '../wikitree.ts';
 import { getNameMeaning, MeaningUnavailableError, normalizeName } from '../nameMeaning.ts';
+import { getNameModernizations, ModernizationUnavailableError } from '../nameModernizations.ts';
 import { authenticateToken } from './authRouter.ts';
 
 interface EndpointDoc {
@@ -126,6 +127,21 @@ const nameRouter = Object.assign(express.Router(), {
         "Get a name's origin and meaning. Names outside the built-in list are looked up with Gemini the first time and saved, so later requests (and lists and searches) get them straight from the database. 404 if the name's story isn't known; 503 if it couldn't be looked up right now (try again later).",
       example: `curl localhost:3000/api/name/info/Hazel -H 'Authorization: Bearer abc123'`,
       response: { name: 'Hazel', origin: 'English', meaning: 'Hazel tree' },
+    },
+    {
+      method: 'GET',
+      path: '/api/name/modernizations/:name',
+      requiresAuth: true,
+      description:
+        "Three modern versions of a name, each with a short reason. Asked of Claude the first time and saved, so later requests come straight from the database. 404 if modernizations are turned off (no API key); 503 if they couldn't be made right now (try again later).",
+      example: `curl localhost:3000/api/name/modernizations/Mildred -H 'Authorization: Bearer abc123'`,
+      response: {
+        modernizations: [
+          { name: 'Millie', reason: 'A cheerful short form of Mildred that is popular on its own today.' },
+          { name: 'Mila', reason: 'Keeps the soft "Mil" sound in a short, modern shape.' },
+          { name: 'Milla', reason: 'A sleek respelling that echoes the original.' },
+        ],
+      },
     },
     {
       method: 'GET',
@@ -309,7 +325,7 @@ nameRouter.delete('/passed', authenticateToken, async (req: Request, res: Respon
 
 // save name as favorite
 nameRouter.post('/', authenticateToken, async (req: Request, res: Response) => {
-  const { name, gender } = req.body ?? {};
+  const { name, gender, variantOf } = req.body ?? {};
   if (typeof name !== 'string' || name.trim().length === 0) {
     res.status(400).json({ message: 'name is required' });
     return;
@@ -322,7 +338,16 @@ nameRouter.post('/', authenticateToken, async (req: Request, res: Response) => {
     res.status(400).json({ message: 'gender must be "boy" or "girl"' });
     return;
   }
-  const favorites = await addFavorite(req.user!.id, gender ? { name: name.trim(), gender } : { name: name.trim() });
+  const original = variantOf === undefined ? undefined : typeof variantOf === 'string' ? normalizeName(variantOf) : null;
+  if (original === null) {
+    res.status(400).json({ message: 'variantOf must be a first name' });
+    return;
+  }
+  const favorites = await addFavorite(req.user!.id, {
+    name: name.trim(),
+    ...(gender ? { gender } : {}),
+    ...(original ? { variantOf: original } : {}),
+  });
   if (!favorites) {
     res.status(409).json({ message: 'name already in favorites' });
     return;
@@ -390,6 +415,30 @@ nameRouter.get('/info/:name', authenticateToken, async (req: Request, res: Respo
     return;
   }
   res.json(info);
+});
+
+// modern versions of a name
+nameRouter.get('/modernizations/:name', authenticateToken, async (req: Request, res: Response) => {
+  const name = String(req.params.name);
+  if (!normalizeName(name)) {
+    res.status(400).json({ message: "That doesn't look like a first name" });
+    return;
+  }
+  let modernizations;
+  try {
+    modernizations = await getNameModernizations(name);
+  } catch (err) {
+    if (err instanceof ModernizationUnavailableError) {
+      res.status(503).json({ message: "We couldn't come up with modern versions right now. Please try again later." });
+      return;
+    }
+    throw err;
+  }
+  if (!modernizations) {
+    res.status(404).json({ message: 'Modern versions are not available' });
+    return;
+  }
+  res.json({ modernizations });
 });
 
 // ancestors who had this name

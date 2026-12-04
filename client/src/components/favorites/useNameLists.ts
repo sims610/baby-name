@@ -120,7 +120,7 @@ export function useNameLists(demoMode: boolean): NameLists {
         try {
           const res = await authRequest<{ favorites: FavoriteName[] }>("/name", {
             method: "POST",
-            body: { name: name.name, gender: name.gender },
+            body: { name: name.name, gender: name.gender, variantOf: name.variantOf },
           });
           return { favorites: newestFirst(res.favorites) };
         } catch (err) {

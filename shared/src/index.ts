@@ -11,6 +11,14 @@ export type NameGender = 'boy' | 'girl';
 export interface FavoriteName {
   name: string;
   gender?: NameGender;
+  /** Set when this name was saved as a modern take on another name (usually one from the family tree). */
+  variantOf?: string;
+}
+
+/** A modern version of a name, with how it connects to the original. */
+export interface NameModernization {
+  name: string;
+  reason: string;
 }
 
 /** A name to show the user, with where it comes from and what it means. */
